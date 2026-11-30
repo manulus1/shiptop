@@ -26,7 +26,7 @@ func draw(sc *Screen) {
 	sc.Clear()
 	W, H := sc.W, sc.H
 	L.W, L.H = W, H
-	hitProc, hitWin = rowHit{}, rowHit{}
+	hitProc, hitWin, hitPR = rowHit{}, rowHit{}, rowHit{}
 	L.Last = placed{Rects: map[string]Rect{}}
 	if W < 80 || H < 24 {
 		m := fmt.Sprintf("shiptop needs at least 80×24 · this window is %d×%d", W, H)
@@ -106,7 +106,7 @@ func boxCol(base uint32, key string) uint32 {
 	if time.Now().Before(S.Flash[key]) {
 		return lerp(base, 0xffffff, .45)
 	}
-	if (key == "proc" || key == "windows") && focused() == key && len(visibleLists()) > 1 {
+	if pd := pdef(key); pd != nil && pd.List && focused() == key && len(visibleLists()) > 1 {
 		return lerp(base, 0xffffff, .28) // the focused list stands out when there are two
 	}
 	return base
@@ -139,6 +139,8 @@ func handleMouse(m Mouse) {
 			S.Scroll = maxi(0, S.Scroll+d)
 		case "windows":
 			WS.Scroll = maxi(0, WS.Scroll+d)
+		case "prs":
+			AZ.Scroll = maxi(0, AZ.Scroll+d)
 		case "notebook":
 			V.Yaw += float64(d) * .06
 			V.Hold = time.Now().Add(3 * time.Second)
@@ -159,6 +161,12 @@ func handleMouse(m Mouse) {
 			WS.Sel = h
 			if dbl {
 				raiseSelected()
+			}
+		}
+		if i, ok := hitPR.at(m.X, m.Y); ok && int(i) < len(hitPRKeys) {
+			AZ.Sel = hitPRKeys[i]
+			if dbl {
+				prOpen()
 			}
 		}
 	}

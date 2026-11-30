@@ -10,8 +10,11 @@ import (
 
 // settings.json (next to layout.json) keeps small preferences between runs.
 type settings struct {
-	Pixels string `json:"pixels,omitempty"` // notebook pixel mode: half, quad, sext, oct
+	Pixels string   `json:"pixels,omitempty"` // notebook pixel mode: half, quad, sext, oct
+	Azdo   []string `json:"azdo,omitempty"`   // Azure DevOps organizations for the pull requests panel
 }
+
+var cfg settings
 
 var pixNote = map[string]string{
 	"half": "(half blocks, works with every font)",
@@ -52,6 +55,7 @@ func pixIndex(id string) int {
 
 func loadSettings() {
 	V.Pix = defaultPix()
+	cfg = settings{}
 	path, err := settingsPath()
 	if err != nil {
 		return
@@ -60,12 +64,12 @@ func loadSettings() {
 	if err != nil {
 		return
 	}
-	var s settings
-	if json.Unmarshal(b, &s) == nil {
-		if i := pixIndex(s.Pixels); i >= 0 {
+	if json.Unmarshal(b, &cfg) == nil {
+		if i := pixIndex(cfg.Pixels); i >= 0 {
 			V.Pix = i
 		}
 	}
+	azConfigure(cfg.Azdo)
 }
 
 func saveSettings() error {
@@ -73,7 +77,7 @@ func saveSettings() error {
 	if err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(settings{Pixels: pixModes[V.Pix].ID}, "", "  ")
+	b, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}

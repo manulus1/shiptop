@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const version = "5.4.0"
+const version = "5.5.0"
 
 func main() {
 	args := os.Args[1:]
@@ -38,6 +38,14 @@ func main() {
 				os.Exit(2)
 			}
 			os.Exit(raiseByTitle(args[i+1]))
+		case "--azdo":
+			if i+1 >= len(args) {
+				fmt.Fprintln(os.Stderr, "usage: shiptop --azdo ORGANIZATION   (name, or https://dev.azure.com/NAME)")
+				os.Exit(2)
+			}
+			os.Exit(azSetup(args[i+1]))
+		case "--azdo-off":
+			os.Exit(azOff())
 		case "--reset-layout":
 			path, err := saveLayout(nil)
 			if err != nil {
@@ -102,6 +110,8 @@ func main() {
 			applyDetail(d)
 		case r := <-raiseResC:
 			applyRaise(r)
+		case r := <-azResC:
+			azApply(r)
 		case <-tick.C:
 			if !S.Paused {
 				update()
@@ -248,11 +258,14 @@ usage: shiptop.exe           run inside Windows Terminal / PowerShell (bigger wi
        shiptop.exe --windows        list the open windows the windows panel shows
        shiptop.exe --raise TEXT     bring the first window whose title contains TEXT to the front
        shiptop.exe --reset-layout   forget the saved layout
+       shiptop.exe --azdo ORG       show Azure DevOps pull requests waiting for your review
+                                    (signs in with your Azure CLI login or your Git sign-in)
+       shiptop.exe --azdo-off       stop showing them
 
 keys
   ↑ ↓ PgUp PgDn  select process (or window)   ← →  sort column      r  reverse sort
-  Tab            switch between the process list and the window list
-  Enter          bring the selected window to the front (window list)
+  Tab            switch the arrow keys between the lists (processes, windows, pull requests)
+  Enter          window list: bring the window to the front · pull requests: open in the browser
   k / Del        terminate the selected process (asks y/n first)
   f              filter (Enter/Esc to finish)            Esc  deselect, then clear filter
   e              energy view: who causes the most CPU+GPU activity (and drains the battery)
@@ -327,10 +340,14 @@ func handleKey(k string) bool {
 	}
 	hold := func() { V.Hold = time.Now().Add(3 * time.Second) }
 	wins := focused() == "windows" && !V.Zoom // arrow keys go to the window list
+	prs := focused() == "prs" && !V.Zoom      // … or to the pull requests
 	nav := func(d int) {
-		if wins {
+		switch {
+		case wins:
 			winMove(d)
-		} else {
+		case prs:
+			prMove(d)
+		default:
 			move(d)
 		}
 	}
@@ -343,6 +360,8 @@ func handleKey(k string) bool {
 			V.Zoom = false
 		case wins && WS.Sel != 0:
 			WS.Sel = 0
+		case prs && AZ.Sel != "":
+			AZ.Sel = ""
 		case S.Sel != 0:
 			deselect()
 		default:
@@ -353,8 +372,11 @@ func handleKey(k string) bool {
 	case "shift-tab":
 		cycleFocus(-1)
 	case "enter":
-		if wins {
+		switch {
+		case wins:
 			raiseSelected()
+		case prs:
+			prOpen()
 		}
 	case "l", "L":
 		enterEditor()
@@ -431,6 +453,7 @@ func handleKey(k string) bool {
 		flash("nb")
 	case "g", "G":
 		V.Pix = (V.Pix + 1) % len(pixModes)
+		cfg.Pixels = pixModes[V.Pix].ID
 		flash("nb")
 		say(OK, "notebook: "+pixModes[V.Pix].Name+" pixels per character "+pixNote[pixModes[V.Pix].ID], false)
 		if err := saveSettings(); err != nil {

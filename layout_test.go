@@ -31,6 +31,7 @@ func oldRects(W, H int) map[string]Rect {
 }
 
 func TestDefaultLayoutUnchanged(t *testing.T) {
+	azConfigure(nil) // without Azure DevOps the built-in layout is exactly the old one
 	for W := 80; W <= 320; W += 3 {
 		for H := 24; H <= 90; H += 2 {
 			got := layoutOf(defaultTree(W, H), Rect{0, 1, W, H - 1}).Rects

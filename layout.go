@@ -45,6 +45,7 @@ func init() {
 		{"notebook", "notebook", 36, 8, 2, drawNB, false}, // below 36 columns the readouts run into each other
 		{"windows", "windows", 40, 5, 5, drawWindows, true},
 		{"matrix", "matrix", 12, 4, 1, drawMatrixPanel, false},
+		{"prs", "pull requests", 40, 5, 3, drawPRs, true},
 	}
 }
 
@@ -78,7 +79,11 @@ func defaultTree(w, h int) *Node {
 		top = &Node{Split: "lr", Ratio: ratio(w-nbW, w, .66), A: &Node{Panel: "cpu"}, B: &Node{Panel: "notebook"}}
 	}
 	left := &Node{Split: "tb", Ratio: ratio(memH, bh, .52), A: &Node{Panel: "mem"}, B: &Node{Panel: "net"}}
-	bottom := &Node{Split: "lr", Ratio: ratio(lw, w, .44), A: left, B: &Node{Panel: "proc"}}
+	right := &Node{Panel: "proc"}
+	if len(AZ.Orgs) > 0 { // Azure DevOps is set up: pull requests under the process list
+		right = &Node{Split: "tb", Ratio: .6, A: right, B: &Node{Panel: "prs"}}
+	}
+	bottom := &Node{Split: "lr", Ratio: ratio(lw, w, .44), A: left, B: right}
 	return &Node{Split: "tb", Ratio: ratio(topH, avail, .42), A: top, B: bottom}
 }
 

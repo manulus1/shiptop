@@ -158,6 +158,7 @@ func update() {
 	if _, ok := L.Last.Rects["windows"]; ok {
 		refreshWindows()
 	}
+	azTick()
 	nbStep()
 	S.Tick++
 }

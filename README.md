@@ -46,6 +46,12 @@ where your CPU is working.
 - **matrix** (`m` for full screen, or as a panel): digital rain made from your live data. It falls faster the busier
   the CPU is, each band of columns belongs to one logical processor (a busy core rains harder), and the glyphs
   are taken from the names of the processes running right now.
+- **pull requests** (Azure DevOps): the pull requests waiting for your review — you are a reviewer yourself
+  or through one of your teams, like the "Assigned to me" tab — with your vote, `*` for required reviews,
+  open comment threads, conflicts, drafts and age. A new one makes the panel blink. `Enter` or a double
+  click opens it in the browser. Set up once with `shiptop --azdo YOUR-ORG`; shiptop signs in with your
+  Azure CLI login (`az login`), or else with your Git sign-in (Git Credential Manager), or
+  `AZURE_DEVOPS_EXT_PAT`. It stores no token and only reads.
 - **your layout** (`l`): move, resize and swap panels, add the windows or matrix panel, take out what you
   don't need. Drag panels and borders with the mouse or use the keys; the layout is saved and loaded next time.
 
@@ -85,8 +91,8 @@ Just want to look? There is a [browser demo](https://manulus1.github.io/shiptop/
 | `g` | notebook resolution: 1×2 (half blocks, any font), 2×2 (quadrants), 2×3 (sextants), 2×4 (octants). Sextants and octants need Cascadia Code 2404 or newer (Windows Terminal updates it) or a recent Linux terminal; if you see boxes, press `g` until it looks right. The choice is saved. |
 | `z` | zoom the notebook (arrows rotate it) |
 | `m` | matrix mode: digital rain made from live data (`m` / `Esc` back) |
-| `Tab` | switch the arrow keys between the process list and the window list |
-| `Enter` | bring the selected window to the front (window list) |
+| `Tab` | switch the arrow keys between the lists: processes, windows, pull requests |
+| `Enter` | window list: bring the window to the front · pull requests: open in the browser |
 | `l` | layout editor (see below) |
 | `q` | quit |
 
@@ -115,6 +121,8 @@ The layout is saved to `%AppData%\shiptop\layout.json` (`~/.config/shiptop/layou
 `shiptop --reset-layout` deletes it.
 
 `shiptop --once` prints a single plain-text sample, handy to compare with Task Manager.
+`shiptop --azdo ORG` signs in to Azure DevOps once, shows what the pull requests panel will list and adds
+the panel to your layout; `shiptop --azdo-off` turns it off.
 `shiptop --windows` lists the windows the windows panel shows, `shiptop --raise TEXT` brings the first
 window whose title contains `TEXT` to the front.
 
@@ -149,12 +157,18 @@ lsass or svchost, as well as itself.
 
 ## How it works
 
-- Pure Go standard library, about 6,800 lines, no cgo and no third-party modules.
+- Pure Go standard library, about 8,000 lines, no cgo and no third-party modules.
 - Windows data comes from the same sources Task Manager uses: `NtQuerySystemInformation` for processes and
   per-core times, `GetPerformanceInfo`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetIfEntry`.
 - The screen is a cell buffer flushed as 24-bit ANSI with diffing, so only changed cells are written.
 - The layout is a binary split tree: each split gives a share of its space to one side, within the panels'
   minimum sizes. Every panel is drawn inside a clip rectangle, so it can never paint over its neighbours.
+- The pull requests come from the Azure DevOps REST API, refreshed every minute while the panel is in the
+  layout: the signed-in user (`connectionData`), your teams (`teams?$mine=true`), active pull requests per
+  reviewer (you and each team) and their comment threads (active or pending count as open). The token comes
+  from `az account get-access-token` for Azure DevOps, or from `git credential fill` for the organization —
+  the same request git makes, with no sign-in window in the background. If the sign-in may not read teams
+  (a PAT made by Git Credential Manager), the panel says so and shows your direct reviews.
 - The window list uses `EnumWindows` with the same filter as Alt+Tab (visible, not cloaked, no tool
   windows or owned popups). Windows only lets the program you last typed into change the foreground
   window, and that is the terminal, so to bring a window to the front shiptop briefly attaches to the
@@ -178,6 +192,11 @@ Windows APIs are easy to get subtly wrong, so:
   and truncated data; the Linux battery and thermal readers are tested against fake sysfs trees,
 - CI runs `shiptop --selftest` on a real **Windows** runner and on Linux: it reads every metric and fails if
   any is missing or implausible. On Windows it also opens Notepad and checks that the window list finds it.
+- the Azure DevOps code is tested against a fake server that answers like dev.azure.com (pull requests
+  for you and your team, your own ones left out, threads, a refused sign-in falling through to the next
+  one, an expiring token renewed), `git credential fill` with a real git and a test helper, and in CI
+  against the real dev.azure.com, az and Git Credential Manager on Windows (not signed in: everything
+  must fail fast and cleanly).
 - the layout code is tested on random layouts and random sequences of moves, swaps, resizes and removals:
   panels always cover the screen without overlapping and keep their minimum sizes; every panel is drawn at
   random sizes to check it never paints outside its tile; and the built-in layout is checked to be identical,

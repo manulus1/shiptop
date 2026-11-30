@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fakeState() {
@@ -30,6 +31,14 @@ func fakeState() {
 		{H: 0x40, Title: "tabs\tand\nnewlines 漢字", PID: 61},
 	}
 	WS.Err = ""
+	azConfigure([]string{"contoso"})
+	AZ.Loaded, AZ.At = true, time.Now()
+	AZ.Notes = []string{"your teams could not be read — only reviews assigned to you directly"}
+	AZ.PRs = []azPR{
+		{Key: "c/1", ID: 1, Title: "Fix login 漢字\nwith newline", Repo: "web", Author: "Anna", Required: true, Comments: 2, Created: time.Now().Add(-time.Hour)},
+		{Key: "c/2", ID: 2, Title: strings.Repeat("long ", 30), Repo: strings.Repeat("r", 40), Author: "Ben", MyVote: 10, Via: "Team A", Draft: true, Conflicts: true, Comments: -1},
+	}
+	AZ.newAt["c/1"] = time.Now()
 }
 
 // Every panel, at every size, stays inside its tile and does not panic.
@@ -43,9 +52,14 @@ func TestPanelsStayInTheirTile(t *testing.T) {
 			w, h := 1+rng.Intn(120), 1+rng.Intn(50)
 			x, y := rng.Intn(240-w+1), rng.Intn(80-h+1)
 			if round%3 == 0 {
-				WS.Sel, S.Sel = 0x20, 61
+				WS.Sel, S.Sel, AZ.Sel = 0x20, 61, "c/2"
 			} else {
-				WS.Sel, S.Sel = 0, 0
+				WS.Sel, S.Sel, AZ.Sel = 0, 0, ""
+			}
+			if round%7 == 0 {
+				AZ.Orgs = nil // the "set up once" text
+			} else if len(AZ.Orgs) == 0 {
+				AZ.Orgs = []azOrg{{Name: "contoso", Base: "https://dev.azure.com/contoso"}}
 			}
 			S.Sort = []string{"cpu", "energy", "gpu", "name"}[round%4]
 			V.Pix, V.Therm = round%len(pixModes), round%2 == 0
