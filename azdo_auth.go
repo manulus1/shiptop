@@ -150,8 +150,11 @@ func gitAuth(o azOrg, interactive bool) (azAuth, error) {
 	}
 	out, err := runTool(90*time.Second, gitCredInput(o), interactive, env, git, "-c", "credential.useHttpPath=true", "credential", "fill")
 	if err != nil {
+		if !interactive { // in the background a helper may not ask, so "no sign-in" is what this means
+			return azAuth{}, errors.New("git has no stored sign-in for " + o.Base + " (run shiptop --azdo " + o.Name + " once)")
+		}
 		var ee *exec.ExitError
-		if errors.As(err, &ee) { // git says why on stderr; the exit code itself tells nothing
+		if errors.As(err, &ee) { // git said why on the terminal; the exit code itself tells nothing
 			return azAuth{}, errors.New("git has no sign-in for " + o.Base)
 		}
 		return azAuth{}, err
