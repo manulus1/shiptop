@@ -14,6 +14,9 @@ import (
 
 const version = "5.5.0"
 
+// stopProfile ends a CPU profile (only in builds with -tags profile, see profile_on.go).
+var stopProfile = func() {}
+
 func main() {
 	args := os.Args[1:]
 	for i, a := range args {
@@ -46,6 +49,8 @@ func main() {
 			os.Exit(azSetup(args[i+1]))
 		case "--azdo-off":
 			os.Exit(azOff())
+		case "--cost":
+			os.Exit(costReport())
 		case "--reset-layout":
 			path, err := saveLayout(nil)
 			if err != nil {
@@ -63,6 +68,7 @@ func main() {
 	out := os.Stdout
 	out.WriteString("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J\x1b]0;shiptop\x07" + mouseOn)
 	restore := func() {
+		stopProfile()
 		out.WriteString(mouseOff + "\x1b[?2026l\x1b[0m\x1b[2J\x1b[H\x1b[?7h\x1b[?25h\x1b[?1049l")
 		termRestore()
 	}
@@ -75,6 +81,11 @@ func main() {
 		}
 	}()
 
+	if os.Getenv("GOMAXPROCS") == "" {
+		// shiptop does one thing at a time; with a single thread the Go runtime wakes the CPU far
+		// less often (3 instead of 23 wake-ups per second when nothing moves)
+		runtime.GOMAXPROCS(1)
+	}
 	S.Info = sysInfo()
 	nbInit()
 	update() // prime counters; rates need two samples
@@ -91,11 +102,37 @@ func main() {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
-	frame := time.NewTicker(33 * time.Millisecond)
-	defer frame.Stop()
 	tick := time.NewTimer(500 * time.Millisecond)
+	frameT := time.NewTimer(time.Hour)
+	var armed time.Time // when frameT fires; zero = not armed
+	arm := func(at time.Time) {
+		if !armed.IsZero() && !at.Before(armed) {
+			return
+		}
+		if !frameT.Stop() {
+			select {
+			case <-frameT.C:
+			default:
+			}
+		}
+		frameT.Reset(time.Until(at))
+		armed = at
+	}
+	sizeCheck, resized := watchSize()
 	var sc Screen
-	last := time.Now()
+	var base []Cell // the last full frame; animation frames draw the moving tiles over a copy
+	needFull, hadEffects := true, false
+	var lastFrame, fullAt time.Time
+	lastAnim := time.Now()
+	soon := func() { // something changed: a full frame now, but no more than 60 per second
+		needFull = true
+		at := time.Now()
+		if t := lastFrame.Add(16 * time.Millisecond); t.After(at) {
+			at = t
+		}
+		arm(at)
+	}
+	arm(time.Now())
 	for {
 		select {
 		case k, ok := <-keys:
@@ -103,33 +140,80 @@ func main() {
 				restore()
 				return
 			}
+			soon()
 		case <-sig:
 			restore()
 			return
 		case d := <-detResC:
 			applyDetail(d)
+			soon()
 		case r := <-raiseResC:
 			applyRaise(r)
+			soon()
 		case r := <-azResC:
 			azApply(r)
+			soon()
 		case <-tick.C:
 			if !S.Paused {
 				update()
 			}
 			tick.Reset(time.Duration(S.Ms) * time.Millisecond)
-		case <-frame.C:
+			soon()
+		case <-resized:
+			soon()
+		case <-sizeCheck:
+			if w, h := termSize(); w != sc.W || h != sc.H {
+				soon()
+			}
+		case <-frameT.C:
+			armed = time.Time{}
 			now := time.Now()
-			dt := math.Min(.1, now.Sub(last).Seconds())
-			last = now
-			nbFrame(dt)
-			matrixFrame(dt)
-			w, h := termSize()
-			if w != sc.W || h != sc.H {
+			if every := frameEvery(); every > 0 {
+				dt := math.Min(.5, now.Sub(lastAnim).Seconds())
+				if nb, _ := animated(); nb {
+					nbFrame(dt)
+				}
+				matrixFrame(dt)
+			}
+			lastAnim = now
+			if w, h := termSize(); w != sc.W || h != sc.H {
 				sc.Resize(w, h)
 				out.WriteString("\x1b[0m\x1b[2J")
+				needFull = true
 			}
-			draw(&sc)
+			effects := effectsUntil().After(now)
+			if !fullAt.IsZero() && !now.Before(fullAt) {
+				needFull = true
+			}
+			if needFull || effects || hadEffects || V.Edit || V.Matrix || len(base) != len(sc.C) {
+				draw(&sc)
+				base = append(base[:0], sc.C...)
+				needFull, fullAt = false, time.Time{}
+			} else {
+				drawAnimated(&sc, base)
+			}
+			hadEffects = effects
 			sc.Flush(out)
+			lastFrame = now
+			var next time.Time
+			later := func(t time.Time) {
+				if next.IsZero() || t.Before(next) {
+					next = t
+				}
+			}
+			if every := frameEvery(); every > 0 {
+				later(now.Add(every))
+			}
+			if effects {
+				later(now.Add(100 * time.Millisecond))
+			}
+			if S.Ms > 1000 || S.Paused { // the clock in the cpu panel still shows every second
+				fullAt = now.Truncate(time.Second).Add(time.Second)
+				later(fullAt)
+			}
+			if !next.IsZero() {
+				arm(next)
+			}
 		}
 	}
 }
@@ -258,6 +342,7 @@ usage: shiptop.exe           run inside Windows Terminal / PowerShell (bigger wi
        shiptop.exe --windows        list the open windows the windows panel shows
        shiptop.exe --raise TEXT     bring the first window whose title contains TEXT to the front
        shiptop.exe --reset-layout   forget the saved layout
+       shiptop.exe --cost           measure what each source of data and each frame costs here
        shiptop.exe --azdo ORG       show Azure DevOps pull requests waiting for your review
                                     (signs in with your Azure CLI login or your Git sign-in)
        shiptop.exe --azdo-off       stop showing them
@@ -275,6 +360,7 @@ keys
   g              notebook resolution: 1×2, 2×2, 2×3 or 2×4 pixels per character (finer needs a newer font)
   z              zoom the notebook (arrows rotate while zoomed)
   m              matrix mode: digital rain driven by live load (m / Esc back)
+  a              animations on/off (on: smooth when plugged in, slower on battery or in the background)
   l              layout editor: move, resize and swap panels (Enter save, Esc cancel)
   q              quit
 
@@ -294,6 +380,14 @@ the laptop exposes one; otherwise they are modelled from the real load and marke
 func handleKey(k string) bool {
 	if k == "ctrl-c" {
 		return true
+	}
+	switch k { // the terminal tells when its window gets or loses the focus (?1004)
+	case "focus-in":
+		V.Unfocused = false
+		return false
+	case "focus-out":
+		V.Unfocused = true
+		return false
 	}
 	if m, ok := parseMouse(k); ok { // the mouse never answers a y/n question or types into the filter
 		if S.Confirm == 0 && !S.Filtering {
@@ -380,6 +474,17 @@ func handleKey(k string) bool {
 		}
 	case "l", "L":
 		enterEditor()
+	case "a", "A":
+		if cfg.Anim == "off" {
+			cfg.Anim = ""
+			say(OK, "animations on: smooth when plugged in, slower on battery or in the background", false)
+		} else {
+			cfg.Anim = "off"
+			say(OK, "animations off: the notebook and the rain only change with the numbers (a: on)", false)
+		}
+		if err := saveSettings(); err != nil {
+			say(WARN, "animation setting not saved: "+err.Error(), false)
+		}
 	case "up":
 		if V.Zoom {
 			V.Pitch = clamp(V.Pitch-.08, .12, .95)
@@ -479,6 +584,9 @@ func drawHeader(sc *Screen) {
 		host += " · " + S.Info.OS
 	}
 	x = sc.Str(x, 0, trunc(host, sc.W/2), FG, 0)
+	if n := animNote(); n != "" && sc.W-x > 60 {
+		x = sc.Str(x+2, 0, "◐ "+n, DIM, 0)
+	}
 	avail := sc.W - 1 - (x + 3)
 	if avail > 6 && S.Msg != "" {
 		sc.RStr(sc.W-1, 0, trunc("● "+S.Msg, avail), S.MsgC)

@@ -114,6 +114,19 @@ func wantDetail(p *Proc) {
 	}
 }
 
+// costs, when set (shiptop --cost), collects how long each source of data takes per update.
+var costs map[string][]time.Duration
+
+func timed(name string, f func()) {
+	if costs == nil {
+		f()
+		return
+	}
+	t0 := time.Now()
+	f()
+	costs[name] = append(costs[name], time.Since(t0))
+}
+
 func update() {
 	now := time.Now()
 	dt := 0.0
@@ -122,41 +135,48 @@ func update() {
 	}
 	S.lastWall = now
 
-	if tot, cores, ok := readCPU(); ok {
-		S.CPUOK = true
-		S.CPU, S.Cores = clamp(tot, 0, 1), cores
-		S.CPUH = pushH(S.CPUH, S.CPU*100, N)
-		for len(S.CoreH) < len(cores) {
-			S.CoreH = append(S.CoreH, nil)
+	timed("cpu", func() {
+		if tot, cores, ok := readCPU(); ok {
+			S.CPUOK = true
+			S.CPU, S.Cores = clamp(tot, 0, 1), cores
+			S.CPUH = pushH(S.CPUH, S.CPU*100, N)
+			for len(S.CoreH) < len(cores) {
+				S.CoreH = append(S.CoreH, nil)
+			}
+			for i, c := range cores {
+				S.CoreH[i] = pushH(S.CoreH[i], clamp(c, 0, 1)*100, 12)
+			}
 		}
-		for i, c := range cores {
-			S.CoreH[i] = pushH(S.CoreH[i], clamp(c, 0, 1)*100, 12)
+	})
+	timed("memory", func() {
+		S.Mem = readMem()
+		if S.Mem.Total > 0 {
+			S.MemH = pushH(S.MemH, float64(S.Mem.Total-S.Mem.Avail)/float64(S.Mem.Total)*100, N)
 		}
-	}
-	S.Mem = readMem()
-	if S.Mem.Total > 0 {
-		S.MemH = pushH(S.MemH, float64(S.Mem.Total-S.Mem.Avail)/float64(S.Mem.Total)*100, N)
-	}
+	})
 	if S.Tick%5 == 0 {
-		S.Disks = readDisks()
+		timed("disks (every 5th)", func() { S.Disks = readDisks() })
 	}
-	updateNet(readNet(), dt)
-	sampleSensors()
-	S.GPU = readGPU()
-	if S.GPU.OK {
-		S.GPUH = pushH(S.GPUH, S.GPU.Load*100, N)
-	}
-	updateProcs(dt)
-	energyShares()
-	S.Power = readPower()
-	S.Bat, S.Chg = -1, S.Power.Charging
-	if S.Power.HasBattery {
-		S.Bat = S.Power.Pct
-	}
-	S.Therm = readThermal()
+	timed("network", func() { updateNet(readNet(), dt) })
+	timed("sensors (PDH collect)", sampleSensors)
+	timed("gpu", func() {
+		S.GPU = readGPU()
+		if S.GPU.OK {
+			S.GPUH = pushH(S.GPUH, S.GPU.Load*100, N)
+		}
+	})
+	timed("processes", func() { updateProcs(dt); energyShares() })
+	timed("battery", func() {
+		S.Power = readPower()
+		S.Bat, S.Chg = -1, S.Power.Charging
+		if S.Power.HasBattery {
+			S.Bat = S.Power.Pct
+		}
+	})
+	timed("thermal", func() { S.Therm = readThermal() })
 	S.Up = uptime()
 	if _, ok := L.Last.Rects["windows"]; ok {
-		refreshWindows()
+		timed("windows", refreshWindows)
 	}
 	azTick()
 	nbStep()

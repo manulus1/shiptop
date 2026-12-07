@@ -67,6 +67,7 @@ type View struct {
 	Matrix          bool // matrix mode (key m)
 	Edit            bool // layout editor (key l)
 	Pix             int  // notebook resolution: index into pixModes (key g)
+	Unfocused       bool // the terminal window is in the background (focus events)
 	Hold            time.Time
 }
 
@@ -359,11 +360,15 @@ func edge(_, _ float64, _, _ int) uint32 {
 	return 0x767d87
 }
 
+// the part of the floor that is drawn (world X, Z); nbRender narrows it when the ring is not shown
+var floorX0, floorX1, floorZ0, floorZ1 = -30.0, 30.0, -30.0, 24.0
+
 func floorTex(u, v float64, x, y int) uint32 {
-	X, Z := -30+u*60, -30+v*54
+	X, Z := floorX0+u*(floorX1-floorX0), floorZ0+v*(floorZ1-floorZ0)
 	cx, cz := clamp(X, BX0, BX1), clamp(Z, BZ0, BZ1)
-	d := math.Hypot(X-cx, Z-cz)
-	if V.Therm && d < 7 {
+	dx, dz := X-cx, Z-cz
+	if d2 := dx*dx + dz*dz; V.Therm && d2 < 49 { // warm glow on the floor next to the laptop
+		d := math.Sqrt(d2)
 		T := AMB + (tAt(cx+15.5, cz+10.5)-AMB)*.45*math.Exp(-d/2.2)
 		if T > AMB+1.2 {
 			return thermT(T)
@@ -378,7 +383,12 @@ func floorTex(u, v float64, x, y int) uint32 {
 	if nbCW < 60 {
 		return TRANSP
 	}
-	r, a := math.Hypot(X, Z+3), math.Atan2(Z+3, X)
+	zz := Z + 3
+	r2 := X*X + zz*zz
+	if r2 <= 20.6*20.6 || r2 >= 23.8*23.8 { // the rings lie between these radii
+		return TRANSP
+	}
+	r, a := math.Sqrt(r2), math.Atan2(zz, X)
 	if r > 20.6 && r < 21.5 {
 		if math.Abs(a-math.Pi/2) < .14 {
 			return 0x7166c8
@@ -491,12 +501,13 @@ func tri(a, b, c vtx, fid uint8, tex texFn, sh float64) {
 	x1 := clampi(int(math.Ceil(math.Max(a.x, math.Max(b.x, c.x)))), 0, pw-1)
 	y0 := clampi(int(math.Floor(math.Min(a.y, math.Min(b.y, c.y)))), 0, ph-1)
 	y1 := clampi(int(math.Ceil(math.Max(a.y, math.Max(b.y, c.y)))), 0, ph-1)
+	inv := 1 / area
+	dw0, dw1 := (b.y-c.y)*inv, (c.y-a.y)*inv // barycentrics change by a constant per pixel along a row
 	for y := y0; y <= y1; y++ {
-		py := float64(y) + .5
-		for x := x0; x <= x1; x++ {
-			pxx := float64(x) + .5
-			w0 := ((b.x-pxx)*(c.y-py) - (b.y-py)*(c.x-pxx)) / area
-			w1 := ((c.x-pxx)*(a.y-py) - (c.y-py)*(a.x-pxx)) / area
+		py, pxx := float64(y)+.5, float64(x0)+.5
+		w0 := ((b.x-pxx)*(c.y-py) - (b.y-py)*(c.x-pxx)) * inv
+		w1 := ((c.x-pxx)*(a.y-py) - (c.y-py)*(a.x-pxx)) * inv
+		for x := x0; x <= x1; x, w0, w1 = x+1, w0+dw0, w1+dw1 {
 			w2 := 1 - w0 - w1
 			if w0 < -1e-6 || w1 < -1e-6 || w2 < -1e-6 {
 				continue
@@ -574,7 +585,12 @@ func nbRender(cw, ch int) {
 	}
 	fitCam()
 	camCY, camSY, camCP, camSP = math.Cos(V.Yaw), math.Sin(V.Yaw), math.Cos(V.Pitch), math.Sin(V.Pitch)
-	quad([4][3]float64{{-30, -.05, -30}, {30, -.05, -30}, {30, -.05, 24}, {-30, -.05, 24}}, nil, 1, floorTex)
+	if nbCW < 60 { // without the ring only the shadow next to the box is drawn: rasterize just that
+		floorX0, floorX1, floorZ0, floorZ1 = BX0-7.5, BX1+7.5, BZ0-7.5, BZ1+7.5
+	} else {
+		floorX0, floorX1, floorZ0, floorZ1 = -30, 30, -30, 24
+	}
+	quad([4][3]float64{{floorX0, -.05, floorZ0}, {floorX1, -.05, floorZ0}, {floorX1, -.05, floorZ1}, {floorX0, -.05, floorZ1}}, nil, 1, floorTex)
 	quad([4][3]float64{{BX0, BY1, BZ0}, {BX1, BY1, BZ0}, {BX1, BY1, BZ1}, {BX0, BY1, BZ1}}, nrm(0, 1, 0), 2, deck)
 	quad([4][3]float64{{BX0, BY1, BZ1}, {BX1, BY1, BZ1}, {BX1, 0, BZ1}, {BX0, 0, BZ1}}, nrm(0, 0, 1), 3, front)
 	quad([4][3]float64{{BX1, BY1, BZ0}, {BX0, BY1, BZ0}, {BX0, 0, BZ0}, {BX1, 0, BZ0}}, nrm(0, 0, -1), 4, back)
@@ -609,8 +625,14 @@ func nbRender(cw, ch int) {
 				continue
 			}
 			edge, seam := false, false
+			inner := x >= ss && y >= ss && x < pw-ss && y < ph-ss // no bounds checks needed
 			for d := 1; d <= ss; d++ {
-				l, r, t, b := id(x-d, y), id(x+d, y), id(x, y-d), id(x, y+d)
+				var l, r, t, b uint8
+				if inner {
+					l, r, t, b = idb[i-d], idb[i+d], idb[i-d*pw], idb[i+d*pw]
+				} else {
+					l, r, t, b = id(x-d, y), id(x+d, y), id(x, y-d), id(x, y+d)
+				}
 				edge = edge || l < 2 || r < 2 || t < 2 || b < 2
 				seam = seam || r != me || b != me
 			}
@@ -631,8 +653,10 @@ func nbRender(cw, ch int) {
 			if idb[i] > 1 {
 				continue
 			}
+			inner := x >= ss && y >= ss && x < pw-ss && y < ph-ss
 			for d := 1; d <= ss; d++ {
-				if id(x-d, y) > 1 || id(x+d, y) > 1 || id(x, y-d) > 1 || id(x, y+d) > 1 {
+				if inner && (idb[i-d] > 1 || idb[i+d] > 1 || idb[i-d*pw] > 1 || idb[i+d*pw] > 1) ||
+					!inner && (id(x-d, y) > 1 || id(x+d, y) > 1 || id(x, y-d) > 1 || id(x, y+d) > 1) {
 					px[i] = ol
 					break
 				}

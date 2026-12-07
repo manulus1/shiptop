@@ -4,7 +4,9 @@ package main
 
 import (
 	"os"
+	"os/signal"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -39,4 +41,11 @@ func termSize() (int, int) {
 		return 120, 30
 	}
 	return int(ws.Col), int(ws.Row)
+}
+
+// watchSize: on Linux the terminal says when it is resized (SIGWINCH), so nothing needs polling.
+func watchSize() (<-chan time.Time, <-chan os.Signal) {
+	c := make(chan os.Signal, 1)
+	signal.Notify(c, syscall.SIGWINCH)
+	return nil, c
 }

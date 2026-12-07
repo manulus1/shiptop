@@ -12,6 +12,7 @@ import (
 type settings struct {
 	Pixels string   `json:"pixels,omitempty"` // notebook pixel mode: half, quad, sext, oct
 	Azdo   []string `json:"azdo,omitempty"`   // Azure DevOps organizations for the pull requests panel
+	Anim   string   `json:"anim,omitempty"`   // "off": no animations; empty: automatic
 }
 
 var cfg settings

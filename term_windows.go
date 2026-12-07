@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -77,4 +78,10 @@ func termSize() (int, int) {
 		return 120, 30
 	}
 	return int(c.Window.Right-c.Window.Left) + 1, int(c.Window.Bottom-c.Window.Top) + 1
+}
+
+// watchSize: the Windows console sends no resize signal through VT input; look four times a second
+// (a cheap call, and the only regular wake-up besides the updates).
+func watchSize() (<-chan time.Time, <-chan os.Signal) {
+	return time.NewTicker(250 * time.Millisecond).C, nil
 }

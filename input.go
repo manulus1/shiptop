@@ -11,8 +11,10 @@ import (
 // (SGR encoding, enabled with ?1000h ?1002h ?1006h) arrive as "mouse <code> <x> <y> <M|m>" with
 // 0-based cell coordinates and are decoded by parseMouse.
 
-const mouseOn = "\x1b[?1000h\x1b[?1002h\x1b[?1006h"
-const mouseOff = "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1003l"
+// mouse reporting plus focus events (?1004: the terminal sends ESC [ I / ESC [ O when its window
+// gets or loses the focus; shiptop slows its animations down in the background)
+const mouseOn = "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1004h"
+const mouseOff = "\x1b[?1004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?1003l"
 
 func readKeys(ch chan<- string) {
 	buf := make([]byte, 1024)
@@ -96,6 +98,10 @@ func csiKey(seq string) string {
 		return "mouse " + strconv.Itoa(code) + " " + strconv.Itoa(x-1) + " " + strconv.Itoa(y-1) + " " + seq[len(seq)-1:]
 	}
 	switch seq {
+	case "I":
+		return "focus-in"
+	case "O":
+		return "focus-out"
 	case "Z":
 		return "shift-tab"
 	case "3~":

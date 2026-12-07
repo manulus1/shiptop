@@ -100,10 +100,38 @@ func (s *Screen) Clear() {
 // cellRune makes sure every cell holds exactly one single-width, printable character:
 // control characters (e.g. newlines in a command line) would move the cursor, and wide or
 // combining characters would shift the rest of the row.
+// cellMemo remembers cellRune's answer for every character below U+20000 (0 = not asked yet,
+// else the answer is 1 = keep, 2 = '?', 3 = ' '): the Unicode table lookups ran for every cell drawn.
+var cellMemo [0x20000]uint8
+
 func cellRune(r rune) rune {
 	if r >= 0x20 && r < 0x7f {
 		return r
 	}
+	if r >= 0 && r < rune(len(cellMemo)) {
+		switch cellMemo[r] {
+		case 1:
+			return r
+		case 2:
+			return '?'
+		case 3:
+			return ' '
+		}
+		out := cellRuneSlow(r)
+		switch out {
+		case '?':
+			cellMemo[r] = 2
+		case ' ':
+			cellMemo[r] = 3
+		default:
+			cellMemo[r] = 1
+		}
+		return out
+	}
+	return cellRuneSlow(r)
+}
+
+func cellRuneSlow(r rune) rune {
 	switch {
 	case r < 0x20 || (r >= 0x7f && r < 0xa0) || r == utf8.RuneError:
 		return ' '
@@ -206,14 +234,18 @@ func trunc(s string, n int) string {
 	if n <= 0 {
 		return ""
 	}
-	if rlen(s) <= n {
+	if len(s) <= n || rlen(s) <= n { // (byte length ≤ n already means it fits)
 		return s
 	}
-	r := []rune(s)
 	if n == 1 {
 		return "…"
 	}
-	return string(r[:n-1]) + "…"
+	i := 0
+	for k := 0; k < n-1; k++ { // cut after n-1 characters without converting the string
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		i += sz
+	}
+	return s[:i] + "…"
 }
 
 func padL(s string, n int) string {
@@ -392,7 +424,7 @@ func appendRGB(b []byte, pre string, c uint32) []byte {
 // Flush writes only the cells that changed since the last frame.
 func (s *Screen) Flush(w io.Writer) {
 	b := s.buf[:0]
-	b = append(b, "\x1b[?2026h"...)
+	b = append(b, "\x1b[?2026h\x1b[0m"...) // start from plain attributes: only changes are sent below
 	full := len(s.P) != len(s.C)
 	if full {
 		s.P = make([]Cell, len(s.C))
@@ -407,20 +439,40 @@ func (s *Screen) Flush(w io.Writer) {
 			if !full && c == s.P[i] {
 				continue
 			}
-			if cx != x || cy != y {
+			switch {
+			case cy == y && cx >= 0 && x > cx: // same row: skip ahead (shorter than a full position)
+				b = append(b, "\x1b["...)
+				b = strconv.AppendInt(b, int64(x-cx), 10)
+				b = append(b, 'C')
+			case cx != x || cy != y:
 				b = append(b, "\x1b["...)
 				b = strconv.AppendInt(b, int64(y+1), 10)
 				b = append(b, ';')
 				b = strconv.AppendInt(b, int64(x+1), 10)
 				b = append(b, 'H')
 			}
-			if c.FG != lf || c.BG != lb || c.B != lbold {
-				b = append(b, "\x1b[0"...)
-				if c.B {
-					b = append(b, ";1"...)
+			if c.FG != lf || c.BG != lb || c.B != lbold { // only what changed: every byte costs the terminal too
+				b = append(b, "\x1b["...)
+				n0 := len(b)
+				if c.B != lbold {
+					if c.B {
+						b = append(b, '1')
+					} else {
+						b = append(b, "22"...)
+					}
 				}
-				b = appendRGB(b, ";38;2;", c.FG)
-				b = appendRGB(b, ";48;2;", c.BG)
+				if c.FG != lf {
+					if len(b) > n0 {
+						b = append(b, ';')
+					}
+					b = appendRGB(b, "38;2;", c.FG)
+				}
+				if c.BG != lb {
+					if len(b) > n0 {
+						b = append(b, ';')
+					}
+					b = appendRGB(b, "48;2;", c.BG)
+				}
 				b = append(b, 'm')
 				lf, lb, lbold = c.FG, c.BG, c.B
 			}
