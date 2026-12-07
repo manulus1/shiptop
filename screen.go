@@ -436,6 +436,12 @@ func (s *Screen) Flush(w io.Writer) {
 		for x := 0; x < s.W; x++ {
 			i := y*s.W + x
 			c := s.C[i]
+			if c.R == ' ' { // a space shows only its background: its colour and boldness don't matter
+				if p := s.P[i]; !full && p.R == ' ' && p.BG == c.BG {
+					continue
+				}
+				c.FG, c.B = lf, lbold // so no attribute but the background is sent for it
+			}
 			if !full && c == s.P[i] {
 				continue
 			}

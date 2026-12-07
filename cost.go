@@ -41,10 +41,10 @@ func costReport() int {
 	frame := func(f func()) time.Duration {
 		var d []time.Duration
 		for i := 0; i < 30; i++ {
-			t0 := time.Now()
+			t0 := hires()
 			f()
 			sc.Flush(io.Discard)
-			d = append(d, time.Since(t0))
+			d = append(d, hires()-t0)
 		}
 		return median(d)
 	}
@@ -78,4 +78,4 @@ func maxDur(d []time.Duration) time.Duration {
 	return m
 }
 
-func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+func ms(d time.Duration) float64 { return float64(d.Nanoseconds()) / 1e6 }

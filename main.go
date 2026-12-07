@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const version = "5.5.0"
+const version = "5.6.0"
 
 // stopProfile ends a CPU profile (only in builds with -tags profile, see profile_on.go).
 var stopProfile = func() {}

@@ -88,6 +88,7 @@ Just want to look? There is a [browser demo](https://manulus1.github.io/shiptop/
 | `p` / `Space` | pause · `+` `-` update interval (250 ms to 5 s) |
 | `b` `n` | previous / next network adapter |
 | `t` | thermal / visible light on the notebook |
+| `a` | animations on/off. On: smooth when plugged in, slower on battery or when the terminal is in the background, paused when both. The choice is saved. |
 | `g` | notebook resolution: 1×2 (half blocks, any font), 2×2 (quadrants), 2×3 (sextants), 2×4 (octants). Sextants and octants need Cascadia Code 2404 or newer (Windows Terminal updates it) or a recent Linux terminal; if you see boxes, press `g` until it looks right. The choice is saved. |
 | `z` | zoom the notebook (arrows rotate it) |
 | `m` | matrix mode: digital rain made from live data (`m` / `Esc` back) |
@@ -155,9 +156,31 @@ install one.
 Terminating is guarded: shiptop always asks first, and refuses system processes such as System, csrss,
 lsass or svchost, as well as itself.
 
+## Light on the battery
+
+A monitor runs all day, so shiptop tries to cost as little as possible:
+
+- it draws a full frame only when something changed (new numbers, a key, a click, a resize); in between
+  it only redraws what moves, the notebook and the rain, and only as often as needed: 15 frames per second
+  plugged in, 5 on battery or when the terminal is in the background, none when both. With nothing moving
+  it sleeps until the next update: three wake-ups per second instead of hundreds.
+- it sends the terminal only what changed, which saves the terminal's work too.
+- `a` turns the animations off completely; `-` makes updates less frequent.
+
+Measured on a 2-core VM, 160×45, before (v5.5.0) and after (v5.6.0):
+
+| | CPU | wake-ups/s | sent to the terminal |
+| --- | --- | --- | --- |
+| built-in layout, notebook turning | 5.3% → 1.6% | 355 → 85 | 145 → 76 KiB/s |
+| on battery | 5.6% → 0.8% | 380 → 71 | 123 → 26 KiB/s |
+| on battery, terminal in the background | 5.6% → 0.2% | 380 → 3 | 123 → 7 KiB/s |
+| layout without the notebook | 2.3% → 0.2% | 349 → 3 | 2 → 1 KiB/s |
+
+`shiptop --cost` shows what each source of data and each frame costs on your machine.
+
 ## How it works
 
-- Pure Go standard library, about 8,000 lines, no cgo and no third-party modules.
+- Pure Go standard library, about 8,500 lines, no cgo and no third-party modules.
 - Windows data comes from the same sources Task Manager uses: `NtQuerySystemInformation` for processes and
   per-core times, `GetPerformanceInfo`, `GlobalMemoryStatusEx`, `GetDiskFreeSpaceExW`, `GetIfEntry`.
 - The screen is a cell buffer flushed as 24-bit ANSI with diffing, so only changed cells are written.

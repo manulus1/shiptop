@@ -99,8 +99,12 @@ func TestFlushReplays(t *testing.T) {
 		sc.Flush(&out)
 		term.feed(t, out.Bytes())
 		for i := range sc.C {
-			if term.cells[i] != sc.C[i] {
-				t.Fatalf("frame %d: cell %d,%d shows %+v, want %+v", frame, i%37, i/37, term.cells[i], sc.C[i])
+			got, want := term.cells[i], sc.C[i]
+			if want.R == ' ' { // a space only shows its background
+				got.FG, got.B, want.FG, want.B = 0, false, 0, false
+			}
+			if got != want {
+				t.Fatalf("frame %d: cell %d,%d shows %+v, want %+v", frame, i%37, i/37, got, want)
 			}
 		}
 	}

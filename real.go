@@ -122,9 +122,9 @@ func timed(name string, f func()) {
 		f()
 		return
 	}
-	t0 := time.Now()
+	t0 := hires()
 	f()
-	costs[name] = append(costs[name], time.Since(t0))
+	costs[name] = append(costs[name], hires()-t0)
 }
 
 func update() {
